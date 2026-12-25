@@ -1,10 +1,8 @@
-// lang_items triggers a warning as of 1.74
-
 //! Machine-prime provides fast implementations of the current best primality tests for 64-bit and optionally 128-bit integers.
 //!
-//! Machine-prime has 3 different variants. Lucas, SSMR and Tiny. Implementation specifics is given below for each. First the algorithm
-//! is described then a general estimate of time complexity is provided. is_prime_wc never uses trial division. 
-//! Time complexity is expressed as a ratio of 1 fermat test base-15 and taken as an average of the input candidates. 
+//! Machine-prime has 5 different variants. Tiny,Lucas, SSMR, Wide and QFT. Implementation specifics is given below for each. 
+//! First the algorithm is described then a general estimate of time complexity is provided. is_prime_wc never uses trial
+//! division. Time complexity is expressed as a ratio of 1 fermat test base-15 and taken as an average of the input candidates. 
 //! is_prime's time complexity is approximated from the computation time for the interval [2^64-10^8;2^64]. 
 //! is_prime_wc's time complexity is calculated from evaluating 2^64-59.  
 //!
@@ -65,22 +63,23 @@
 //!
 //! # QFT
 //! Algorithm
-//! - Division by first 139 primes (if Lucas or SSMR feature is enabled)
+//! - Division by first 129 primes (if Lucas or SSMR feature is enabled)
 //! - Base-2 strong test
-//! - Khashin's Quadratic Frobenius test
+//! - Underwood's Quadratic Frobenius test
 //! 
 //! Properties
-//! - is_prime_128 complexity: 4.4*t or 1.3 times the Wide algorithm
-//! - is_prime_wc_128 complexity: 9.8*t or 2.8 times the Wide algorithm
+//! - is_prime_128 complexity: 3.7*t or 1.1 times the Wide algorithm
+//! - is_prime_wc_128 complexity: 5.4*t or 1.6 times the Wide algorithm
 //!
 //! This algorithm is substantially stronger than the BPSW, and exists as a fallback algorithm incase a BPSW is discovered or the user 
 //! wants greater confidence in accuracy. It however has not been proven to be correct for all inputs and errors may exist.
 
 
 #![no_std]
-#![allow(internal_features)]
-#![feature(lang_items)]
-
+//#![allow(internal_features)]
+//#![feature(lang_items)]
+// Some internal functions are used only outside of this library
+#![allow(unused)]
 
 pub(crate) mod check;
 pub(crate) mod hashbase;
@@ -97,15 +96,17 @@ pub use wide::{is_prime_128,is_prime_wc_128};
 
 #[cfg(feature="internal")]
 pub use check::*;
-#[cfg(all(feature="internal",feature="wide"))]
+#[cfg(all(feature="internal",any(feature="wide",feature="qft")))]
 pub use wide::*;
+#[cfg(all(feature="internal",feature="qft"))]
+pub use qft::qft;
 #[cfg(all(feature="internal",any(feature="lucas",feature="ssmr")))]
 pub use primes::*;
 #[cfg(all(feature="internal",feature="ssmr"))]
 pub use hashbase::FERMAT_WITNESS;
 
  // Comment out for crates publication
-
+/*
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
@@ -115,4 +116,4 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
 #[lang = "eh_personality"]
 extern "C" fn eh_personality() {}
 
-/*   End comment out*/
+   End comment out*/
