@@ -189,7 +189,7 @@ pub const fn mont_sub_128(x: u128, y: u128, n: u128) -> u128 {
 
 /// Convert to Montgomery form, 128-bit form
 ///
-/// In: X, N where X < N
+/// In: X, N
 ///
 /// Out: Mont(X,N)
 pub const fn to_mont_128(x: u128, n: u128) -> u128 {
@@ -299,13 +299,78 @@ pub const fn mont_pow_128(mut base: u128, mut one: u128, mut p: u128, inv: u128,
     mont_prod_128(one,base, inv, n)
 }
 
-///  Lucas-V sequence test with Selfridge parameters
+/// Montgomery addition
+///
+/// In: X,Y < N
+///
+// Out: X+Y mod N
+pub const fn mont_add_128(x: u128, y: u128, n: u128) -> u128{
+   let sum = x.wrapping_add(y);
+   if sum >= n || sum < x{
+     return sum.wrapping_sub(n)
+   }
+  sum
+}
+
+/// Montgomery Multiply-add, 128-bit form
+///
+/// In: Mont(X),Mont(Y),C
+///
+/// Out: Mont(X*Y + C,N) 
+pub const fn mont_fma_128(x: u128,y: u128,c: u128,inv: u128,n: u128)-> u128{
+      let (u,v) = u256prod(x,y);
+      let w : u128;
+      if u < n-c{
+        w = u+c
+      } else {
+        w = u+c-n
+      }
+      let m = v*inv;
+      let mn_hi = u256prod_hi(m,n);
+      if w < mn_hi{
+        w-mn_hi+n
+      } else {
+        w-mn_hi
+      }
+}
+
+/// Montgomery Multiply-subtract, 128-bit form
+///
+/// In: Mont(X),Mont(Y),C
+///
+/// Out: Mont(X*Y - C,N) 
+pub const fn mont_fms_128(x:u128,y:u128,a: u128,inv: u128, n: u128) -> u128{
+     let (hi,lo) = u256prod(x,y);
+     let w =mont_sub_128(hi,a,n);
+     
+     let carry = u256prod_hi(lo.wrapping_mul(inv),n);
+     mont_sub_128(w,carry,n)
+}
+
+/// Montgomery Square-subtract, 128-bit form
+///
+/// In: Mont(X),C
+///
+/// Out: Mont(X^2 - C,N) 
+pub const fn mont_fss_128(x:u128,a: u128,inv: u128, n: u128) -> u128{
+     let (hi,lo) = u256sqr(x);
+     let w =mont_sub_128(hi,a,n);
+     
+     let carry = u256prod_hi(lo.wrapping_mul(inv),n);
+     mont_sub_128(w,carry,n)
+}
+
+
+
+
+
+///  Lucas-V sequence test with Selfridge parameters,128-bit
 /// 
 /// In: N,Mont(1,N), Mont(2,N), N^-1
 ///
 /// Out: Lucas_V(n)
 #[cfg(not(feature="qft"))]
-pub const fn lucas_128(n: u128, one: u128, two: u128, inv: u128) -> bool {
+pub const fn lucas_128(n: u128, transform: u128,one: u128, two: u128, inv: u128) -> bool {
     // 2^128-1 is not a base-2 pseudoprime so overflow will never happen
     let n_plus = n+1;
     let s = n_plus.trailing_zeros();
@@ -313,11 +378,12 @@ pub const fn lucas_128(n: u128, one: u128, two: u128, inv: u128) -> bool {
 
     let param = param_search_128(n);
     // Montgomery forms of starting parameter, and n-2
-    let m_param = to_mont_128(param, n);
+    let m_param = mont_prod_128(param,transform,inv,n);
 
     let m_2_inv = mont_prod_128(mont_sub_128(n, two, n), one, inv, n);
 
-    let mut w = mont_sub_128(mont_sqr_128(m_param, inv, n), two, n);
+    let mut w = mont_fss_128(m_param,two,inv,n);
+
     let mut v = m_param;
 
     let b : u32 = 128-d.leading_zeros();
@@ -325,14 +391,14 @@ pub const fn lucas_128(n: u128, one: u128, two: u128, inv: u128) -> bool {
     let mut i = 2;
 
     while i < (b+1) {
-        let t = mont_sub_128(mont_prod_128(v, w, inv, n), m_param, n);
+        let t = mont_fms_128(v,w,m_param,inv,n);
 
         if (d>>(b-i)) & 1 == 1 {
             v = t;
-            w = mont_sub_128(mont_sqr_128(w, inv, n), two, n);
+            w = mont_fss_128(w,two,inv,n);
         } else {
             w = t;
-            v = mont_sub_128(mont_sqr_128(v, inv, n), two, n);
+            v = mont_fss_128(v,two,inv,n);
         }
         i +=1;
     }
@@ -347,11 +413,46 @@ pub const fn lucas_128(n: u128, one: u128, two: u128, inv: u128) -> bool {
         if v == 0 {
             return true;
         }
-        v = mont_sub_128(mont_sqr_128(v, inv, n), two, n);
+        v = mont_fss_128(v,two,inv,n);
+    
         if v == two {
             return false;
         }
         counter +=1;
+    }
+    false
+}
+
+/// Specialised 2-witness test,128-bit form
+/// 
+/// In: N, Mont(Mont(1,N),N), tz := a*2^tz+1 =N, Mont(base,N), Mont(1,N), Mont(N-1,N), N^-1
+///
+/// Strong_fermat(2,n)
+pub const fn strong_fermat_2_128(n: u128,transformer: u128,tz: u32,one: u128,oneinv: u128, inv: u128) -> bool{
+    let d = n>>(tz+7);
+    
+    let p = (n>>tz)&127;
+    let two_power = 1<<p;
+    
+    let b = mont_prod_128(n.wrapping_neg(),transformer,inv,n);
+    let tp_acc = mont_prod_128(two_power,transformer,inv,n);
+
+    
+    let mut result = mont_pow_128(b, tp_acc, d, inv, n);
+      
+    if result == one || result == oneinv {
+        return true;
+    }
+
+    let mut count = 1;
+
+    while count < tz {
+        count +=1;
+        result = mont_sqr_128(result, inv, n);
+
+        if result == oneinv {
+            return true;
+        }
     }
     false
 }
@@ -391,17 +492,20 @@ pub const fn strong_fermat_128(
 }
 
 
-const fn core_primality_128(x: u128) -> bool {
+ fn core_primality_128(x: u128) -> bool {
     let inv = mul_inv2_128(x);
 
     let tzc = (x-1).trailing_zeros();
     let one = one_mont_128(x);
     let oneinv = x.wrapping_sub(one);
-    let two = two_mont_128(one, x);
     
-    if !strong_fermat_128(x, tzc, two, one, oneinv, inv) {
+    let transform = to_mont_128(one,x);
+
+    if !strong_fermat_2_128(x,transform,tzc,one,oneinv,inv){
         return false;
     }
+    
+    let two = two_mont_128(one, x);
     
     let sqrt = x.isqrt();
     // Guarantees that the search for a nonquadratic residue will succeed
@@ -410,6 +514,7 @@ const fn core_primality_128(x: u128) -> bool {
     if sqrt*sqrt == x{
       return false;
     }
+    
     /* 
      Inconsequential optimisation, kept here for novelty really
     if x < 0x10002400000000000{
@@ -418,18 +523,19 @@ const fn core_primality_128(x: u128) -> bool {
     }
     */
     
-    // Calls Khashin's QFT 
+    // Calls Underwood's QFT 
     // Strictly speaking simply calling this by itself would be faster for the worst-case
     // However, the base-2 strong fermat test is substantially faster so it's not terribly impactful
     // to the total runtime. See qft.rs for discussion of why we add a base-2 strong fermat
     #[cfg(feature="qft")]
     {
-      qft(x,one,two,oneinv,inv)
+      qft(x,transform,one,two,inv)
     }
     #[cfg(not(feature="qft"))]
     {
-    lucas_128(x, one, two, inv)
+    lucas_128(x,transform, one, two, inv)
     }
+    
 }
 
 /// 128-bit is_prime_wc
@@ -440,7 +546,7 @@ const fn core_primality_128(x: u128) -> bool {
 /// # QFT 
 /// No additional known errors, there may exist pseudoprimes to both the quadratic frobenius test and base-2 fermat
 #[no_mangle]
-pub const extern "C" fn is_prime_wc_128(x: u128) -> bool {
+pub extern "C" fn is_prime_wc_128(x: u128) -> bool {
     if x < 0x10000000000000000{
        return crate::check::is_prime_wc(x as u64);
     }
@@ -449,7 +555,7 @@ pub const extern "C" fn is_prime_wc_128(x: u128) -> bool {
 
 /// 128-bit is_prime
 #[no_mangle]
-pub const extern "C" fn is_prime_128(x: u128) -> bool {
+pub extern "C" fn is_prime_128(x: u128) -> bool {
     if x < 0x10000000000000000{
        return crate::check::is_prime(x as u64);
     }
