@@ -28,7 +28,7 @@ pub static LUCAS_PARAM : [u8;27] = [
 ];
 
 
-// Table of Prime Inverse (p^-1) pairs and limits of the residues of N*p^-1 where p|N
+/// Table of Prime Inverse (p^-1) pairs and limits of the residues of N*p^-1 where p|N
 #[rustfmt::skip]
 #[cfg(any(feature="lucas",feature="ssmr"))]
 #[no_mangle]
@@ -101,7 +101,7 @@ pub static PRIME_TABLE : [u64;256] = [
 	0x6C3D3D98BED7C42F ,   0x5B2618EC6AD0A5   ,   0x30981EFCD4B010E7 ,   0x5A2553748E42E7 
 ];
 
-// Same table as above except for 2^128
+/// Multiplicative inverses of primes over 2^128
 #[rustfmt::skip]
 #[cfg(all(any(feature="lucas",feature="ssmr"),any(feature="wide",feature="qft")) )]
 #[no_mangle]
@@ -237,4 +237,3 @@ pub static PRIME_TABLE_128 : [u128;256] = [
     0xCDFF4BB55916E37A30981EFCD4B010E7 ,   0x5A2553748E42E7B3F08195A7F78C80,
 
 ];
-
