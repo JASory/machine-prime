@@ -1,6 +1,6 @@
 [package]
 name = "machine-prime"
-version = "1.5.7"
+version = "1.5.8"
 edition = "2021"
 author = ["JASory jasory@rust-cas.org"]
 description = "ne plus ultra primality testing for machine-sized integers"
@@ -28,6 +28,6 @@ harness=false
 lucas = [] # Adds Trial division and Lucas table
 ssmr = [] # Single shot branching
 wide = [] # 128-bit primality
-qft = [] # Khashin's QFT
+qft = [] # Underwood's QFT
 internal=[] # Exposes internal functions
 default = ["ssmr"]
