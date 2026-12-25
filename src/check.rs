@@ -7,9 +7,6 @@ use crate::primes::{INV_8,PRIME_TABLE};
 #[cfg(all(feature = "lucas", not( feature = "ssmr")))]
 use crate::primes::LUCAS_PARAM;
 
-//#[cfg(feature = "wide")]
-//use crate::double::{is_prime_128, is_prime_wc_128};
-
 /// Multiplicative inverse over Z/2^64
 ///
 ///  In:  n \in 2Z + 1
@@ -17,7 +14,7 @@ use crate::primes::LUCAS_PARAM;
 /// Out: n^-1
 pub const fn mul_inv2(n: u64) -> u64 {
     #[cfg(not(any(feature = "lucas", feature = "ssmr")))]
-    {        assert!(false);
+    { 
         let mut est: u64 = 3u64.wrapping_mul(n) ^ 2;
         est = 2u64.wrapping_sub(est.wrapping_mul(n)).wrapping_mul(est);
         est = 2u64.wrapping_sub(est.wrapping_mul(n)).wrapping_mul(est);
@@ -28,18 +25,6 @@ pub const fn mul_inv2(n: u64) -> u64 {
 
     #[cfg(any(feature = "lucas",feature = "ssmr"))]
     {           
-    /*
-       let mut est: u64 = 3*n^2;//INV_8[(n.wrapping_shr(1) & 0x7F) as usize] as u64;
-       let mut y = 1u64.wrapping_sub(n.wrapping_mul(est));
-       est*=1+y;
-       y*=y;
-       est*=1+y;
-       y*=y;
-       est*=1+y;
-       y*=y;
-       est*=1+y;
-       est
-       */
         let mut est: u64 = INV_8[(n.wrapping_shr(1) & 0x7F) as usize] as u64;
         est = 2u64.wrapping_sub(est.wrapping_mul(n)).wrapping_mul(est);
         est = 2u64.wrapping_sub(est.wrapping_mul(n)).wrapping_mul(est);
@@ -64,6 +49,43 @@ pub const fn mont_prod(x: u64, y: u64, inv: u64, n: u64) -> u64 {
     let (_, borrow) = widening_mul(lo.wrapping_mul(inv), n);
     mont_sub(hi, borrow, n)
 }
+
+/// Fused Product-Add in Montgomery form
+///
+/// In: Mont(X,N),Mont(Y,N),MONT(A,N) N^-1,N
+///
+/// Out: Mont(X*Y+A,N)
+pub const fn mont_fma(x: u64, y: u64,a: u64, inv: u64, n: u64) -> u64 {
+      let (lo,hi) = widening_mul(x,y);
+      
+      let w : u64;
+      
+      if hi < n-a{
+        w = hi+a
+      } else {
+        w = hi+a-n
+      }
+      
+     let (_, borrow) = widening_mul(lo.wrapping_mul(inv), n);
+     mont_sub(w, borrow, n)
+}
+
+
+
+/// Fused Product-Sub in Montgomery form
+///
+/// In: Mont(X,N),Mont(Y,N),MONT(A,N) N^-1,N
+///
+/// Out: Mont(X*Y-A,N)
+pub const fn mont_fms(x: u64, y: u64,a: u64, inv: u64, n: u64) -> u64 {
+      let (lo,hi) = widening_mul(x,y);
+      
+      let w = mont_sub(hi,a,n);
+     
+      let (_, borrow) = widening_mul(lo.wrapping_mul(inv), n);
+      
+      mont_sub(w, borrow, n)
+     }
 
 /// Convert to Montgomery form
 ///
@@ -110,6 +132,20 @@ pub const fn mont_sub(x: u64, y: u64, n: u64) -> u64 {
         x.wrapping_sub(y).wrapping_add(n)
     }
 }
+
+/// Montgomery addition
+///
+/// In: X,Y < N
+///
+// Out: X+Y mod N
+pub const fn mont_add(x: u64, y: u64, n: u64) -> u64{
+   let sum = x.wrapping_add(y);
+   if sum >= n || sum < x{
+     return sum.wrapping_sub(n)
+   }
+  sum
+}
+
 
 /*
    Possible optimizations
@@ -207,7 +243,7 @@ pub const fn param_search(n: u64) -> u64 {
 ///
 /// Out: Lucas_V(n)
 #[cfg(not(feature = "ssmr"))]
-pub const fn lucas(n: u64, one: u64, two: u64, inv: u64) -> bool {
+pub const fn lucas(n: u64, transform: u64,one: u64, two: u64, inv: u64) -> bool {
     let param = param_search(n);
 
     #[cfg(feature = "lucas")]
@@ -221,11 +257,11 @@ pub const fn lucas(n: u64, one: u64, two: u64, inv: u64) -> bool {
     let s = n_plus.trailing_zeros();
     let d = n_plus>>s;
 
-    let m_param = to_mont(param, n);
+    let m_param = mont_prod(param,transform,inv,n);//to_mont(param, n);
 
-    let m_2_inv = mont_prod(mont_sub(n, two, n), one, inv, n);
+    let m_2_inv = mont_sub(n,two,n);//mont_prod(mont_sub(n, two, n), one, inv, n);
 
-    let mut w = mont_sub(mont_prod(m_param, m_param, inv, n), two, n);
+    let mut w = mont_fms(m_param,m_param,two,inv,n);
     let mut v = m_param;
 
     let b : u32 = 64-d.leading_zeros();
@@ -233,14 +269,14 @@ pub const fn lucas(n: u64, one: u64, two: u64, inv: u64) -> bool {
     let mut i = 2;
 
     while i < (b+1) {
-        let t = mont_sub(mont_prod(v, w, inv, n), m_param, n);
+        let t = mont_fms(v,w,m_param,inv,n);
 
         if (d>>(b-i)) & 1 == 1 {
             v = t;
-            w = mont_sub(mont_prod(w, w, inv, n), two, n);
+            w = mont_fms(w,w,two,inv,n);
         } else {
             w = t;
-            v = mont_sub(mont_prod(v, v, inv, n), two, n);
+            v = mont_fms(v,v,two,inv,n);
         }
         i +=1;
     }
@@ -257,7 +293,7 @@ pub const fn lucas(n: u64, one: u64, two: u64, inv: u64) -> bool {
             return true;
         }
 
-        v = mont_sub(mont_prod(v, v, inv, n), two, n);
+        v = mont_fms(v,v,two,inv,n);
         
         if v == two {
             return false;
@@ -274,7 +310,8 @@ pub const fn lucas(n: u64, one: u64, two: u64, inv: u64) -> bool {
 ///
 /// Out: base^pow mod n
 pub const fn mont_pow(mut base: u64, mut one: u64, mut pow: u64, inv: u64, n: u64) -> u64 {
-
+// Possibly faster to switch to pow > 0 and return one
+// moving pow>>=1 outside of if-else substantially slows it down
     while pow > 1 {
         if pow & 1 == 0 {
             base = mont_prod(base, base, inv, n);
@@ -291,9 +328,44 @@ pub const fn mont_pow(mut base: u64, mut one: u64, mut pow: u64, inv: u64, n: u6
 /// Fermat witness selection for n < 2^64
 #[cfg(feature = "ssmr")]
 #[inline]
-pub const fn witness_selector(x: u64) -> u64 {
+pub const fn witness_selector(x: u64) -> u64 { // 14
     FERMAT_WITNESS[((x as u32).wrapping_mul(811484239)>>14) as usize] as u64
 }
+
+
+/// Specialised 2-witness test
+/// 
+/// In: N, Mont(Mont(1,N),N), tz := a*2^tz+1 =N, Mont(base,N), Mont(1,N), Mont(N-1,N), N^-1
+///
+/// Strong_fermat(2,n)
+pub const fn strong_fermat_2(n: u64,transformer: u64, tz: u32,one: u64, oneinv: u64,inv: u64) -> bool{
+    let d = n>>(tz+6);
+    let b = mont_prod(n.wrapping_neg(),transformer,inv,n);
+    let onei = mont_prod(1<<((n>>tz)&63),transformer,inv,n);
+    
+    let mut result = mont_pow(b,onei,d,inv,n);
+    
+    if result == one || result == oneinv{
+       return true;
+    }
+    
+        let mut count = 1;
+
+    while count < tz {
+    
+        count +=1;
+        
+        result = mont_prod(result, result, inv, n);
+
+        if result == oneinv {
+            return true;
+        }
+    }
+    false
+}
+
+// Truncated exponetiation
+// Take d as odd get the last 
 
 /// Strong Fermat test
 ///
@@ -303,7 +375,7 @@ pub const fn witness_selector(x: u64) -> u64 {
 pub const fn strong_fermat(n: u64, tz: u32, base: u64, one: u64, oneinv: u64, inv: u64) -> bool {
 
     let d = n>>tz;
-
+    
     let mut result = mont_pow(base, one, d, inv,n);
 
     if result == one || result == oneinv {
@@ -344,23 +416,26 @@ const fn core_primality(x: u64) -> bool {
           
           return strong_fermat(x, tzc, to_mont(wit, x), one, oneinv, inv);  
       } else {
-        // Witness 2 Strong Fermat test can be performed faster than a lookup witness
-        let two = two_mont(one,x);
-        
-        if !strong_fermat(x,tzc,two,one,oneinv,inv){
-           return false;
-        }
-        // Only primes and the very few 2-strong pseudoprimes are subjected to this test
-        let wit = witness_selector(x);
-        
-        return strong_fermat(x, tzc, to_mont(wit, x), one, oneinv, inv);
+      
+         let transform = to_mont(one,x);
+         
+         if !strong_fermat_2(x,transform,tzc,one,oneinv,inv){
+            return false;
+         }
+         
+         let p = witness_selector(x);
+         let wit = mont_prod(p,transform,inv,x);
+         
+         return strong_fermat(x,tzc,wit,one,oneinv,inv);
+
       }
      }
     #[cfg(not(feature = "ssmr"))]
     {
-        let two = two_mont(one, x);
         
-        if !strong_fermat(x, tzc, two, one, oneinv, inv) {
+        let transform = to_mont(one,x);
+         
+        if !strong_fermat_2(x,transform, tzc,one, oneinv, inv) {
             return false;
         }
 
@@ -376,8 +451,10 @@ const fn core_primality(x: u64) -> bool {
         if x == sqrt*sqrt{
            return false;
         }
-
-        lucas(x, one, two, inv)
+         //let transform = to_mont(one,x);
+         let two = two_mont(one, x);
+         
+        lucas(x, transform,one, two, inv)
     }
 }
 
@@ -420,8 +497,10 @@ pub const extern "C" fn is_prime(x: u64) -> bool {
     core_primality(x)
 }
 
-/// Primality testing for the worst case.
+/// Primality testing for the worst case. 
 ///
+/// The worst case is either a prime number, or a base-2 strong pseudoprime with no factors less than 727
+/// 
 /// Panics at zero, flags 1 as prime, 2 as composite.
 /// # SSMR
 /// May pass some even numbers as prime
